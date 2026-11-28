@@ -41,7 +41,7 @@
 #define NAME_MAX_LEN   64
 #define SHOT_TIMEOUT_S 8
 #define SHOT_MAX       (512 * 1024)
-#define SHOT_BASE_W    1440.0                    /* grim -s 1 时的宽度（逻辑像素，L540 是 1440x960） */
+#define SHOT_BASE_W    1440.0                    /* 缩放比例按 1440 宽的屏幕标定（grim -s 1 的宽度）；别的分辨率成图按比例偏大 / 偏小，仍受 SHOT_MAX 限制 */
 #define SHOT_MIN_W     288
 #define SHOT_MAX_W     960
 

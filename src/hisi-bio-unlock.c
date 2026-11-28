@@ -1,5 +1,5 @@
 /*
- * treeland 锁屏的指纹 / 人脸解锁（华为擎云 L540 / deepin 25）。
+ * treeland 锁屏的指纹 / 人脸 / 手机解锁（deepin 25）。
  *
  * 背景：treeland 锁屏把密码交给 ddm，ddm 带着密码一次性 pam_authenticate，conversation 立刻答出密码，
  *       deepin 的生物识别（org.deepin.dde.Authenticate1）在这条路上永远轮不到；treeland 0.11 也没有生物识别 UI。
