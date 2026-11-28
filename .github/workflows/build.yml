@@ -171,6 +171,10 @@ jobs:
     needs: [deb, apk]
     runs-on: ubuntu-24.04
     steps:
+      # gh 要靠 git 仓库（或 GH_REPO）确定目标仓库；没有 checkout 时 `gh release view`
+      # 静默失败、`gh release create` 报 "not a git repository"（v1.0.0 首发踩到）
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -179,6 +183,7 @@ jobs:
       - name: 发布 release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           ls -la dist/
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
