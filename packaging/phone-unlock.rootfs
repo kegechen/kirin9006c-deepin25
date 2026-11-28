@@ -1,0 +1,9 @@
+# 属于通用“手机解锁”包（phone-unlock-deepin）的 rootfs 文件，路径相对 rootfs/。
+# rootfs/ 下不在这个清单里的文件都归 L540 补丁包（kirin9006c-deepin25）。
+# Makefile 的 install-phone / install-l540 与 scripts/build-deb.sh 都按这份清单分包。
+etc/dbus-1/system.d/org.hisi.BioUnlock1.conf
+etc/systemd/system/hisi-bio-unlock.service
+etc/systemd/system/hisi-phone-link.service
+etc/sysusers.d/hisi-phone.conf
+usr/share/polkit-1/actions/org.hisi.bio-unlock.policy
+usr/local/sbin/hisi-phone

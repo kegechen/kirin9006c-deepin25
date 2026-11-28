@@ -188,20 +188,35 @@ sudo hisi-patch-check              # 全量检查，0=正常 1=补丁被改动/�
 
 ## 安装（deb，GitHub Actions 构建）
 
-推送 `v*` 标签时 Actions 会构建并发布 release：arm64 / amd64 两个 deb 和安卓 APK；main 的每次 push 也会构建（Actions 页面下载 artifact，不发布）。
+推送 `v*` 标签时 Actions 会构建并发布 release；main 的每次 push 也会构建（Actions 页面下载 artifact，不发布）。release 里的产物**分成通用和 L540 专属两部分**：
 
-deb 的内容 = `make install` 的全部产物：垫片 .so、锁屏指纹 / 人脸与手机解锁服务、控制中心“手机解锁”插件、rootfs 配置、polkit action、补丁自检工具。它**不含**厂商闭源组件（libmali、指纹库等，装完照旧跑 `scripts/fetch-uos-blobs.sh`），也**不改**默认显示管理器和 `/sbin/init`——这两步仍按上面手工流程做一次。
+| 产物 | 架构 | 内容 | 谁需要 |
+|---|---|---|---|
+| `phone-unlock-deepin_<版本>_<arch>.deb` | arm64 / amd64 | 手机解锁：`hisi-bio-unlock`（验签、配对、解锁）、`hisi-phone-link`（Wi-Fi / 蓝牙收发）、控制中心“手机解锁”插件、配对命令、polkit / D-Bus / systemd 配置 | **任何 deepin 25（treeland）机器**，不依赖具体机型 |
+| `phone-unlock-<版本>.apk` | 通用 | 手机端 App（指纹验证、扫码配对） | 要用手机解锁的安卓手机 |
+| `kirin9006c-deepin25_<版本>_arm64.deb` | 仅 arm64 | 华为擎云 L540（麒麟 9006C）专属补丁：Mali GPU / treeland / NetworkManager 垫片、锁屏指纹 / 人脸图标、Wi-Fi / 蓝牙 / 音频 drop-in、补丁自检 | 只有 L540；依赖上面的 `phone-unlock-deepin` |
 
 ```sh
-sudo apt install ./kirin9006c-deepin25_<版本>_arm64.deb   # deepin 25，L540 用 arm64
+# 任意 deepin 25 机器：只要手机解锁
+sudo apt install ./phone-unlock-deepin_<版本>_<arch>.deb
+
+# 华为擎云 L540：补丁 + 手机解锁（apt 会按依赖顺序装）
+sudo apt install ./phone-unlock-deepin_<版本>_arm64.deb ./kirin9006c-deepin25_<版本>_arm64.deb
 ```
 
-> 之前是手工装机、想用 `dpkg -i` 的话加 `--force-confold`：deb 的 `/etc` 配置都是 conffile，机器上有同名旧文件时 dpkg 会交互确认，脚本/无终端环境里会直接失败。`deepin-authentication` 的两个白名单文件则不用管——preinst 自动 `dpkg-divert` 接管（上游以后升级也不会冲掉补丁），卸载时自动归还。
+两个 deb 都**不含**厂商闭源组件（libmali、指纹库等，L540 装完照旧跑 `scripts/fetch-uos-blobs.sh`），也**不改**默认显示管理器和 `/sbin/init`——这两步仍按上面手工流程做一次。
 
-postinst 会自动：建 hisi-phone 用户、重载 dbus 策略、enable 手机解锁相关服务（不 start，正在跑的换新版本）、放开控制中心“生物认证”入口。剩余步骤照提示做：重启 treeland（锁屏界面换新 libtl-lockbio，会回到锁屏）、重开控制中心、`sudo hisi-patch-check snapshot`；全新安装的服务还没启动，按提示 `systemctl start` 或重启系统。
+> 之前是手工装机、想用 `dpkg -i` 的话加 `--force-confold`：deb 的 `/etc` 配置都是 conffile，机器上有同名旧文件时 dpkg 会交互确认，脚本 / 无终端环境里会直接失败（`apt install` 默认已处理）。`deepin-authentication` 的两个白名单文件则不用管——L540 包的 preinst 自动 `dpkg-divert` 接管（上游以后升级也不会冲掉补丁），卸载时自动归还。
+>
+> 从 v1.0.0 的**单包** `kirin9006c-deepin25` 升级：先 `sudo apt remove kirin9006c-deepin25`（配对数据 `/var/lib/hisi-bio` 会保留），再装上面两个新包。
 
-- deb 主要给**已装好 deepin 25 的机器**升级补丁；从零装机仍用一键脚本。amd64 的 deb 可装在 x86 的 deepin 25 上：手机解锁、控制中心插件可用，Mali 垫片和 treeland drop-in 无用但无害。
-- 卸载：`apt remove` 停掉并 disable 全部相关服务（含 watchdog 与自检定时器）、还原控制中心“生物认证”入口、归还 `deepin-authentication` 的白名单文件，保留配对数据；`apt purge` 连配对数据与补丁基线一起清掉。
+**phone-unlock-deepin 的 postinst**：建运行用户、重载 dbus 策略、enable 两个服务（不 start，正在跑的换新版本）。装完重开控制中心加载“手机解锁”插件，再配对（`sudo` 跑配对命令，见 [docs/phone-unlock.md](docs/phone-unlock.md)）；全新安装的服务还没启动，按提示 `systemctl start` 或重启系统。
+
+**kirin9006c-deepin25 的 postinst**：放开控制中心“生物认证”入口、enable 看门狗和自检定时器。剩余步骤照提示做：重启 treeland（锁屏界面换新 libtl-lockbio，会回到锁屏）、`sudo hisi-patch-check snapshot`。
+
+- deb 主要给**已装好 deepin 25 的机器**升级补丁；从零装机仍用一键脚本。
+- 卸载：两个包互相独立，可以只卸 L540 包保留手机解锁。`apt remove kirin9006c-deepin25` 停掉看门狗与自检、还原控制中心入口、归还白名单文件；`apt remove phone-unlock-deepin` 停掉解锁服务，保留配对数据；`apt purge` 才清配对数据 / 补丁基线。
+- 从源码装也能分开：`make phone && sudo make install-phone`（通用）、`make l540 && sudo make install-l540`（L540），`make install` 两部分都装。哪些 rootfs 文件归手机解锁见 [packaging/phone-unlock.rootfs](packaging/phone-unlock.rootfs)。
 - 构建细节见 [.github/workflows/build.yml](.github/workflows/build.yml)：每个架构在 runner 上现起一个 deepin 25（crimson）chroot 原生编译；厂商 libmali 缺席时用桩链接（`scripts/build-deb.sh`），产物的符号表与真机构建一致。APK 用 debug key 签名，与本地构建不同签名时覆盖安装要先卸载；想让 CI 与本地同签名，把 `%USERPROFILE%\.android\debug.keystore` base64 后存为仓库 secret `ANDROID_KEYSTORE_B64`。
 
 ## 补丁自检：hisi-patch-check

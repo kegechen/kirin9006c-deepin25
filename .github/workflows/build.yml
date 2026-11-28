@@ -1,4 +1,8 @@
-# 构建 deb（arm64 + amd64）与安卓 APK；推 v* 标签时自动发布 release。
+# 构建 deb 与安卓 APK；推 v* 标签时自动发布 release。
+#
+# deb 分两个包（scripts/build-deb.sh 按架构决定出哪些）：
+#   phone-unlock-deepin  通用“手机解锁”，arm64 + amd64 都出
+#   kirin9006c-deepin25  华为擎云 L540 专属补丁，只在 arm64 出，依赖上面那个
 #
 # deb 的构建环境不是 runner 本身：GitHub 的 Ubuntu 24.04 只有 Qt 6.4，而 deepin 25 用
 # Qt 6.8 + dtk 6.7，ABI 对不上。所以每个架构都在 runner 上现场 debootstrap 一个
@@ -190,6 +194,6 @@ jobs:
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber
           else
             gh release create "$GITHUB_REF_NAME" dist/* \
-              --title "kirin9006c-deepin25 $GITHUB_REF_NAME" \
-              --notes "deb 包（arm64 给 L540，amd64 给 x86 的 deepin 25 机器，均不含厂商 blob）与安卓 APK（debug 签名，覆盖安装同签名包即可；本地 debug.keystore 构建的旧版需先卸载）。"
+              --title "$GITHUB_REF_NAME" \
+              --notes "**手机解锁**（任意 deepin 25 机器）：电脑装 phone-unlock-deepin（arm64 / amd64），手机装 phone-unlock-*.apk（debug 签名，覆盖安装同签名包即可；本地 debug.keystore 构建的旧版需先卸载）。**华为擎云 L540（麒麟 9006C）补丁**：另装 kirin9006c-deepin25（仅 arm64，依赖 phone-unlock-deepin，不含厂商 blob）。"
           fi
