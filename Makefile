@@ -128,7 +128,7 @@ install-l540: l540
 	$(call put_so,$(B)/libtl-lockbio.so,/usr/local/lib/hisi-treeland)
 	$(call put_so,$(B)/libnm-station-fix.so,/usr/local/lib/hisi-nmfix)
 	install -m 644 src/hisi-mali-egl.c src/mali-compat.c src/tl-malibuf.c $(DESTDIR)$(MALI_DIR)/
-	install -m 644 src/tl-norender.c src/tl-lockbio.cpp $(DESTDIR)/usr/local/lib/hisi-treeland/
+	install -m 644 src/tl-norender.c src/tl-lockbio.cpp src/lockbio/UserInputHisi.qml src/lockbio/SessionListHisi.qml src/lockbio/qmldir src/lockbio/lockbio.qrc $(DESTDIR)/usr/local/lib/hisi-treeland/
 	install -m 644 src/nm-station-fix.c $(DESTDIR)/usr/local/lib/hisi-nmfix/
 	$(call put_rootfs,$(L540_ROOTFS))
 
