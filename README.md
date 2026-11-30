@@ -70,7 +70,8 @@ src/                      垫片源码（在目标机上编译）
 rootfs/                   按原路径安装的文件（/etc、/usr/local）
   etc/systemd/system/...    treeland / NetworkManager / wpa_supplicant / hciattach / ddm 的 drop-in，
                             hisi-ddm-watchdog、hisi-patch-check 的单元
-  etc/systemd/user/         hisi-shell-watchdog 的用户单元（`systemctl --global enable`）
+  etc/systemd/user/         hisi-shell-watchdog 的用户单元（`systemctl --global enable`）、
+                            dde-polkit-agent 的 drop-in（被杀后自动拉起）
   etc/glvnd/egl_vendor.d/   10_hisi_mali.json（让 glvnd 先问 libmali 垫片，再问 Mesa）
   etc/hisi-mali/egl-deny    GPU 黑名单（用户可编辑）
   etc/NetworkManager/       关闭扫描随机 MAC、关闭 Wi‑Fi 省电

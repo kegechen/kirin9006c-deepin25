@@ -30,6 +30,8 @@ unowned:/usr/share/polkit-1/actions/org.hisi.bio-unlock.policy
 /etc/systemd/system/NetworkManager.service.d/hisi-station-fix.conf
 /etc/systemd/system/hisi-ddm-watchdog.service
 /etc/systemd/user/hisi-shell-watchdog.service
+# polkit agent 被杀后自动拉起（原单元只在异常退出时重启；drop-in 在自建目录里，不改 deb 包的文件）
+/etc/systemd/user/dde-polkit-agent.service.d/hisi-restart.conf
 /etc/systemd/system/hisi-patch-check.service
 /etc/systemd/system/hisi-patch-check-dpkg.service
 /etc/dpkg/dpkg.cfg.d/zz-hisi-patch-check
