@@ -759,6 +759,8 @@ for u in hisi-patch-firstboot.service hisi-patch-check.service hisi-patch-check.
          hisi-next-boot.timer d25-bootguard.service hisi-strip-selinux-xattr.service hisi-bio-unlock.service; do
   C systemctl enable "$u" >/dev/null 2>&1 || warn "启用 $u 失败"
 done
+# 用户级看门狗（任务栏 / 托盘卡死时抓栈并重启 dde-shell），对所有用户生效
+C systemctl --global enable hisi-shell-watchdog.service >/dev/null 2>&1 || warn "启用 hisi-shell-watchdog.service 失败"
 # 手机指纹解锁：先按 /etc/sysusers.d/hisi-phone.conf 建运行用户 hisi-phone，再启用收发服务（不用可 disable）
 if C systemd-sysusers /etc/sysusers.d/hisi-phone.conf > "$T/sysusers.log" 2>&1; then
   C systemctl enable hisi-phone-link.service >/dev/null 2>&1 || warn "启用 hisi-phone-link.service 失败"

@@ -1,0 +1,14 @@
+[Unit]
+Description=Restart hung dde-shell / tray loaders (Mali + treeland reconnect deadlock workaround)
+Documentation=file:///opt/kirin9006c-deepin25/docs/known-issues.md
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/hisi-shell-watchdog
+Restart=always
+RestartSec=5
+Nice=10
+Slice=session.slice
+
+[Install]
+WantedBy=default.target

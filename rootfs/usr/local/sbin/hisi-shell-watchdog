@@ -1,0 +1,169 @@
+#!/bin/bash
+# hisi-shell-watchdog —— 任务栏 / 开始菜单（dde-shell）和托盘加载进程卡死的看门狗
+#
+# 以登录用户身份跑（systemd 用户服务），监控这几类进程的主线程：
+#   dde-shell@*.service  dde-shell-plugin@*.service  dde-tray-loader@*.service
+#
+# 现象（L540 上反复出现）：treeland 崩溃重启后（src/tl-norender.c 第 3 条），dde-shell 等 Qt 客户端
+# 靠 QT_WAYLAND_RECONNECT=1 重连合成器，之后可能出现两种卡死：
+#   A) 死锁：dde-shell 主线程停在 QWaitCondition::wait（等渲染线程），渲染线程之一卡在厂商 libmali 的
+#      pthread_cond_wait，另一个渲染线程在 QRhi::beginFrame 里抢锁。进程状态 S、CPU 为 0，
+#      任务栏、开始菜单整个不响应。日志里能看到 "QRhiGles2: Context is lost"。
+#   B) 空转：dde-tray-loader 的主线程 100% CPU。Qt 的 QSocketNotifier 守着对端已关闭的 Wayland 连接 fd，
+#      一直 POLLIN|POLLHUP（实测跑了 12 小时，白白吃满一个核）。
+#
+# 判定（每 INTERVAL 秒采样一次主线程；进程启动不足 MIN_AGE 秒不判）：
+#   futex 卡死：wchan 含 futex，且 utime+stime 一个 tick 都不涨，累计 STUCK_SECS 秒。
+#               健康的 Qt 主线程空闲时停在 poll/epoll，不会长时间停在 futex。
+#   空转：      主线程 CPU 占用 ≥ SPIN_PCT%，累计 SPIN_SECS 秒。
+# 处理：先把各线程状态、futex 地址和 gdb 全线程栈写进日志（定位 libmali 死锁的根因线索），
+#       再重启 dde-shell@DDE.service（托盘加载进程随它重建）。WINDOW 秒内最多重启 MAX_RESTARTS 次，防止循环。
+#
+# 手动执行一次判定：hisi-shell-watchdog --once（只看当前这一刻，不累计，打印结果不重启）
+# 日志：~/.local/state/hisi-shell-watchdog.log
+
+INTERVAL=${INTERVAL:-5}
+STUCK_SECS=${STUCK_SECS:-45}
+SPIN_SECS=${SPIN_SECS:-120}
+SPIN_PCT=${SPIN_PCT:-95}
+MIN_AGE=${MIN_AGE:-90}
+MAX_RESTARTS=${MAX_RESTARTS:-3}
+WINDOW=${WINDOW:-600}
+RESTART_UNIT=${RESTART_UNIT:-dde-shell@DDE.service}
+UNITS=${UNITS:-dde-shell@*.service dde-shell-plugin@*.service dde-tray-loader@*.service}
+LOG=${LOG:-${XDG_STATE_HOME:-$HOME/.local/state}/hisi-shell-watchdog.log}
+CLK=$(getconf CLK_TCK 2>/dev/null || echo 100)
+
+mkdir -p "$(dirname "$LOG")"
+
+declare -A LPID LTICKS LTIME STUCK_T SPIN_T COOL
+RESTART_TS=()
+
+log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG"; }
+
+# 日志超过 1MB 就轮转一份，避免 gdb 栈越积越大
+rotate_log() {
+    local sz
+    sz=$(stat -c %s "$LOG" 2>/dev/null || echo 0)
+    [ "$sz" -gt 1048576 ] && mv -f "$LOG" "$LOG.1"
+}
+
+# 读主线程的 状态 / utime+stime / wchan；失败返回 1
+sample() {
+    local pid=$1 s rest
+    s=$(cat "/proc/$pid/task/$pid/stat" 2>/dev/null) || return 1
+    rest=${s##*) }
+    # shellcheck disable=SC2086
+    set -- $rest
+    S_STATE=$1
+    S_TICKS=$((${12} + ${13}))   # stat 第 14、15 项 utime/stime；去掉“pid (comm)”后 $1 是第 3 项
+    S_WCHAN=$(cat "/proc/$pid/task/$pid/wchan" 2>/dev/null)
+    return 0
+}
+
+diagnose() {
+    local unit=$1 pid=$2 why=$3 age=$4 t
+    {
+        echo "=== $(date '+%F %T') $unit pid=$pid 判定=$why 存活=${age}s"
+        echo "--- treeland 上次启动：$(systemctl show treeland.service -p ActiveEnterTimestamp --value 2>/dev/null)"
+        echo "--- 各线程：tid (comm) 状态 wchan syscall 号/参数0/参数1（futex 的参数0 是地址）"
+        for t in /proc/"$pid"/task/*; do
+            printf '%s %s wchan=%s syscall=%s\n' "${t##*/}" "$(cut -d' ' -f2,3 "$t/stat" 2>/dev/null)" \
+                "$(cat "$t/wchan" 2>/dev/null)" "$(cut -d' ' -f1-3 "$t/syscall" 2>/dev/null)"
+        done
+        if command -v gdb >/dev/null 2>&1; then
+            echo "--- gdb 全线程栈"
+            timeout 60 gdb -p "$pid" -batch -nx -ex 'set debuginfod enabled off' -ex 'set pagination off' \
+                -ex 'thread apply all bt 30' 2>&1 | grep -vE '^(\[New|Reading|Downloading|warning:)' | head -500
+        fi
+    } >>"$LOG" 2>&1
+}
+
+# WINDOW 秒内的重启次数没超限才允许重启
+can_restart() {
+    local now=$SECONDS keep=() ts
+    for ts in "${RESTART_TS[@]}"; do
+        [ $((now - ts)) -lt "$WINDOW" ] && keep+=("$ts")
+    done
+    RESTART_TS=("${keep[@]}")
+    [ "${#RESTART_TS[@]}" -lt "$MAX_RESTARTS" ]
+}
+
+restart_shell() {
+    RESTART_TS+=("$SECONDS")
+    systemctl --user restart "$RESTART_UNIT" >>"$LOG" 2>&1
+    log "已重启 $RESTART_UNIT"
+    logger -t hisi-shell-watchdog "已重启 $RESTART_UNIT，详见 $LOG"
+}
+
+check_unit() {
+    local unit=$1 pid age dt delta pct
+    [ "$SECONDS" -ge "${COOL[$unit]:-0}" ] || return 0
+    pid=$(systemctl --user show -p MainPID --value "$unit" 2>/dev/null)
+    [ "${pid:-0}" -gt 0 ] 2>/dev/null || return 0
+    sample "$pid" || return 0
+    age=$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ')
+    age=${age:-0}
+
+    # 进程换了（刚启动 / 刚重启）：重新建基线
+    if [ "${LPID[$unit]:-}" != "$pid" ]; then
+        LPID[$unit]=$pid LTICKS[$unit]=$S_TICKS LTIME[$unit]=$SECONDS STUCK_T[$unit]=0 SPIN_T[$unit]=0
+        return 0
+    fi
+    dt=$((SECONDS - LTIME[$unit]))
+    [ "$dt" -ge 1 ] || return 0
+    # 挂起 / 恢复或冷却期之后间隔会很大，只当作几个正常周期，免得一次采样就累计出“卡了很久”
+    [ "$dt" -le $((INTERVAL * 3)) ] || dt=$((INTERVAL * 3))
+    delta=$((S_TICKS - LTICKS[$unit]))
+    LTICKS[$unit]=$S_TICKS LTIME[$unit]=$SECONDS
+
+    if [ "$age" -lt "$MIN_AGE" ]; then
+        STUCK_T[$unit]=0 SPIN_T[$unit]=0
+        return 0
+    fi
+
+    case $S_WCHAN in
+        *futex*) [ "$delta" -eq 0 ] && STUCK_T[$unit]=$((STUCK_T[$unit] + dt)) || STUCK_T[$unit]=0 ;;
+        *)       STUCK_T[$unit]=0 ;;
+    esac
+    pct=$((delta * 100 / (dt * CLK)))
+    if [ "$pct" -ge "$SPIN_PCT" ]; then SPIN_T[$unit]=$((SPIN_T[$unit] + dt)); else SPIN_T[$unit]=0; fi
+
+    local why=
+    [ "${STUCK_T[$unit]}" -ge "$STUCK_SECS" ] && why="futex 卡死 ${STUCK_T[$unit]}s（wchan=$S_WCHAN）"
+    [ -z "$why" ] && [ "${SPIN_T[$unit]}" -ge "$SPIN_SECS" ] && why="主线程空转 ${SPIN_T[$unit]}s（≥${SPIN_PCT}% CPU）"
+    [ -n "$why" ] || return 0
+
+    rotate_log
+    if ! can_restart; then
+        # 已经连续重启过多次：只记一行并冷却，不再抓栈（日志别被刷爆），也别再动 dde-shell
+        log "$unit pid=$pid $why，但 ${WINDOW}s 内已重启 ${#RESTART_TS[@]} 次，这次不再重启 $RESTART_UNIT（请人工检查）"
+        COOL[$unit]=$((SECONDS + WINDOW))
+        STUCK_T[$unit]=0 SPIN_T[$unit]=0
+        return 0
+    fi
+    log "$unit pid=$pid $why，抓栈后重启"
+    diagnose "$unit" "$pid" "$why" "$age"
+    restart_shell
+    LPID[$unit]=
+}
+
+units() {
+    # shellcheck disable=SC2086
+    systemctl --user list-units --type=service --state=active --plain --no-legend $UNITS 2>/dev/null | awk '{print $1}'
+}
+
+case "${1:-}" in
+    --once)
+        for u in $(units); do
+            pid=$(systemctl --user show -p MainPID --value "$u")
+            sample "$pid" || continue
+            printf '%s pid=%s 主线程 状态=%s wchan=%s utime+stime=%s\n' "$u" "$pid" "$S_STATE" "$S_WCHAN" "$S_TICKS"
+        done ;;
+    *)
+        log "启动：INTERVAL=$INTERVAL STUCK_SECS=$STUCK_SECS SPIN_SECS=$SPIN_SECS SPIN_PCT=$SPIN_PCT 重启单元=$RESTART_UNIT"
+        while :; do
+            for u in $(units); do check_unit "$u"; done
+            sleep "$INTERVAL"
+        done ;;
+esac

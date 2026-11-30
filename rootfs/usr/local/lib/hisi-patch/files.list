@@ -29,6 +29,7 @@ unowned:/usr/share/polkit-1/actions/org.hisi.bio-unlock.policy
 /etc/systemd/system/hciattach.service.d/hisi.conf
 /etc/systemd/system/NetworkManager.service.d/hisi-station-fix.conf
 /etc/systemd/system/hisi-ddm-watchdog.service
+/etc/systemd/user/hisi-shell-watchdog.service
 /etc/systemd/system/hisi-patch-check.service
 /etc/systemd/system/hisi-patch-check-dpkg.service
 /etc/dpkg/dpkg.cfg.d/zz-hisi-patch-check

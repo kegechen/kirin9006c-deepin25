@@ -232,6 +232,8 @@ if [ "$1" = configure ]; then
     # 只 enable 不 start；正在跑的服务换成新版本
     systemctl enable hisi-ddm-watchdog.service hisi-patch-check.service hisi-patch-check.timer \
         >/dev/null 2>&1 || true
+    # 用户级看门狗：任务栏 / 托盘卡死时抓栈并重启 dde-shell（对所有用户生效；已登录的会话下次登录起效，或手动 systemctl --user start）
+    systemctl --global enable hisi-shell-watchdog.service >/dev/null 2>&1 || true
     systemctl try-restart hisi-patch-check.service >/dev/null 2>&1 || true
 
     if [ ! -e /usr/local/lib/hisi-mali/libmali.so.0 ]; then
@@ -274,6 +276,7 @@ set -e
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     systemctl disable --now hisi-ddm-watchdog.service hisi-patch-check.service hisi-patch-check.timer \
         >/dev/null 2>&1 || true
+    systemctl --global disable hisi-shell-watchdog.service >/dev/null 2>&1 || true
 fi
 exit 0
 EOS
