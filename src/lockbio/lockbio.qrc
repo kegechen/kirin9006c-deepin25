@@ -4,5 +4,6 @@
     <qresource prefix="/qt/qml/LockScreen">
         <file>qmldir</file>
         <file alias="qml/UserInputHisi.qml">UserInputHisi.qml</file>
+        <file alias="qml/SessionListHisi.qml">SessionListHisi.qml</file>
     </qresource>
 </RCC>

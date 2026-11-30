@@ -72,7 +72,7 @@ $(B)/hisi-phone-link: src/hisi-phone-link.c | $(B)
 	$(CC) $(CFLAGS) -o $@ $< $$(pkg-config --cflags --libs gio-2.0 gio-unix-2.0)
 
 # 锁屏界面的指纹 / 人脸入口：QML 经 rcc --binary 编好后 .incbin 进 .so
-$(B)/lockbio.rcc: src/lockbio/lockbio.qrc src/lockbio/qmldir src/lockbio/UserInputHisi.qml | $(B)
+$(B)/lockbio.rcc: src/lockbio/lockbio.qrc src/lockbio/qmldir src/lockbio/UserInputHisi.qml src/lockbio/SessionListHisi.qml | $(B)
 	$(QT_LIBEXEC)/rcc --binary -o $@ $<
 
 $(B)/tl-lockbio.moc: src/tl-lockbio.cpp | $(B)

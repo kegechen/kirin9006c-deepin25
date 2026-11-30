@@ -2,10 +2,11 @@
  * treeland 锁屏界面上的指纹 / 人脸入口（华为擎云 L540 / deepin 25，treeland 0.11）。
  *
  * LD_PRELOAD 进 treeland，不改 treeland 的包文件：
- *   - 往 Qt 资源系统里先登记一份 :/qt/qml/LockScreen/qmldir 和 qml/UserInputHisi.qml（src/lockbio/）。
- *     Qt 按登记顺序查资源、先到先得，锁屏插件 liblockscreen.so 是 treeland 起来以后才 dlopen 的，
- *     所以这份模块清单会盖过插件自带的那份：LockScreen 模块里的 UserInput 换成带指纹 / 人脸图标和提示的版本，
- *     其余组件照旧用插件里 AOT 编译好的（引用到 UserInput 的 LockView 等会因依赖变了改从源码编译）；
+ *   - 往 Qt 资源系统里先登记一份 :/qt/qml/LockScreen/qmldir、qml/UserInputHisi.qml 和
+ *     qml/SessionListHisi.qml（src/lockbio/）。Qt 按登记顺序查资源、先到先得，锁屏插件 liblockscreen.so
+ *     是 treeland 起来以后才 dlopen 的，所以这份模块清单会盖过插件自带的那份：LockScreen 模块里的
+ *     UserInput 换成带指纹 / 人脸图标和提示的版本，SessionList 换成修正会话菜单图标白块的版本，
+ *     其余组件照旧用插件里 AOT 编译好的（引用到它们的 LockView 等会因依赖变了改从源码编译）；
  *   - 注册 QML 单例 HisiBio.BioUnlock：从 system bus 上的 hisi-bio-unlock（org.hisi.BioUnlock1）取状态，
  *     点人脸图标时让它开摄像头。认证和解锁仍由 hisi-bio-unlock（root）完成，这里只是界面。
  * 保护：
