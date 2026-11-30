@@ -33,6 +33,7 @@
 | 动态壁纸 | 锁屏循环播放，桌面定格（treeland 0.11 的设计）；重编码为 1440p 后解码开销降一半以上 | `hisi-wallpaper-reencode` |
 | 开机登录界面 | ddm 0.4 抢在 dde-seatd 建好控制 socket 前启动会段错误，drop-in 先等 socket 再启动 | `ddm.service.d/hisi-seatd-wait.conf` |
 | 注销后重新登录 | ddm 0.4 偶发卡死，由看门狗自动恢复 | `hisi-ddm-watchdog` |
+| 任务栏 / 开始菜单卡死 | treeland 的 xcb 空指针崩溃已兜住；treeland 重启后 dde-shell 死锁、托盘加载进程空转时，用户级看门狗抓栈并重启 dde-shell | `hisi-shell-watchdog`、`libtl-norender.so`，见 [docs/known-issues.md](docs/known-issues.md) |
 | 补丁被升级覆盖 | apt 钩子 + 每日定时检查，异常时桌面通知，可一键恢复 | `hisi-patch-check` |
 | 指纹 / 人脸 | 控制中心可录入；锁屏按指纹 / 看摄像头直接解锁，界面有指纹 / 人脸图标和提示，也可输密码；sudo/polkit 可用；登录界面只能输密码 | `hisi-bio-unlock`、`libtl-lockbio.so`、`hisi-dcc-bio-entry`，见 [docs/known-issues.md](docs/known-issues.md) |
 | 手机指纹解锁 | 安卓 App 经 Wi‑Fi 或蓝牙连上电脑，显示电脑名、用户名和锁屏截图，按手机指纹解锁（配对一次，之后每次挑战签名） | `hisi-phone-link`、`hisi-phone`、`android/phone-unlock/`，见 [docs/phone-unlock.md](docs/phone-unlock.md) |
@@ -69,6 +70,7 @@ src/                      垫片源码（在目标机上编译）
 rootfs/                   按原路径安装的文件（/etc、/usr/local）
   etc/systemd/system/...    treeland / NetworkManager / wpa_supplicant / hciattach / ddm 的 drop-in，
                             hisi-ddm-watchdog、hisi-patch-check 的单元
+  etc/systemd/user/         hisi-shell-watchdog 的用户单元（`systemctl --global enable`）
   etc/glvnd/egl_vendor.d/   10_hisi_mali.json（让 glvnd 先问 libmali 垫片，再问 Mesa）
   etc/hisi-mali/egl-deny    GPU 黑名单（用户可编辑）
   etc/NetworkManager/       关闭扫描随机 MAC、关闭 Wi‑Fi 省电
@@ -77,7 +79,7 @@ rootfs/                   按原路径安装的文件（/etc、/usr/local）
   etc/udev/rules.d/         91-pipewire-huawei.rules（让 PipeWire 用华为声卡配置集）
   etc/wireplumber/          90-hisi-da-combine.conf（内置声卡固定 960 帧 DMA 周期，去杂音）
   etc/apt/apt.conf.d/       hisi-patch-check 的 apt 钩子
-  usr/local/sbin/           d25-init、hisi-ddm-watchdog、hisi-wallpaper-reencode、hisi-patch-check、
+  usr/local/sbin/           d25-init、hisi-ddm-watchdog、hisi-shell-watchdog、hisi-wallpaper-reencode、hisi-patch-check、
                             hisi-dcc-bio-entry（放开控制中心的生物认证入口）、hisi-phone（手机配对）
   usr/local/lib/hisi-patch/ 补丁自检的跟踪清单、敏感包清单和说明
   usr/share/deepin-authentication/  把 ddm、treeland 加进 deepin-authenticate 的调用方白名单
@@ -241,6 +243,8 @@ apt 升级可能覆盖补丁（例如 treeland 升级换掉 drop-in 依赖的库
 | 合成器退回 llvmpipe | 见 `l540-no-rt.conf` 文件头注释 |
 | 恢复动态壁纸原片 | `sudo hisi-wallpaper-reencode --undo` |
 | 关掉 ddm 看门狗 | `sudo systemctl disable --now hisi-ddm-watchdog` |
+| 关掉任务栏看门狗 | `sudo systemctl --global disable hisi-shell-watchdog`；已登录的会话再 `systemctl --user stop hisi-shell-watchdog` |
+| 关掉 treeland 的 xcb 空指针保护 | treeland 的 drop-in 里加 `Environment=TL_XCBGUARD_DISABLE=1`，重启 treeland |
 | 卸载补丁自检 | 见 hisi-patch README 的“卸载”一节 |
 
 ## 文档

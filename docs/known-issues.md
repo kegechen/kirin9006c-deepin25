@@ -38,6 +38,37 @@ systemctl --user start dde-shell@DDE.service
 
 `sudo systemctl restart treeland` 是安全的：会回到锁屏，大部分会话进程会保留。重启后建议确认 ddm 没有卡在 `pipe_read`（见上文）。
 
+## 任务栏 / 开始菜单没反应，托盘加载进程 100% CPU
+
+**现象**：任务栏、开始菜单点不动；`systemctl --user status dde-shell@DDE` 显示 active，但进程 CPU 为 0。同时有一个 `trayplugin-load` 进程吃满一个核，`top` 里 TIME+ 一路涨（遇到过 12 小时）。用户日志里有 `QRhiGles2: Context is lost`、`Graphics device lost`，往往紧挨着 `failed to get screen for wayland`。
+
+**根因链**（2026-11-30 在真机上抓到，前两环有崩溃栈佐证，第三环是时间线吻合 + 现场栈）：
+
+1. **treeland 崩溃**。两次崩溃（11-29 21:04、21:09）栈完全一样：`ShellHandler::updateXWaylandDesktopProperties → WXWayland::setDesktopProperties → supportedAtoms → xcb 的 GetProperty 请求 → SIGSEGV`，core 里 `x0 = 0`，即拿 **NULL 的 xcb 连接**发请求。`setDesktopProperties` 只判断了 `xcbScreen()` 非空；XWayland 没连上或已断开时，连接指针是 NULL、屏幕指针还留着，屏幕 / 输出布局一变化就崩。
+2. **客户端重连**。treeland 重启后，Qt 客户端靠 `QT_WAYLAND_RECONNECT=1`（用户 systemd 环境里）重连，GL 上下文全部丢失重建。
+3. **重连后卡死**，两种形态：
+   - dde-shell 主线程停在 `QWaitCondition::wait`（等渲染线程），一个渲染线程卡在厂商 `libmali.so` 的 `pthread_cond_wait`，另一个渲染线程在 `QRhi::beginFrame` 里抢锁；整个进程 CPU 为 0，任务栏和开始菜单（同在 `dde-shell@DDE` 里）全部无响应。libmali 里具体在等什么还没定位到。
+   - 托盘加载进程主线程空转：`QSocketNotifier` 守着对端已关闭的 Wayland 连接 fd，一直 `POLLIN|POLLHUP`，回调不消费也不注销。累计 CPU 时间（12 小时 01 分）和 treeland 第二次崩溃到发现的间隔吻合。
+
+**处理**（两层）：
+
+- 治本（只对第 1 环）：`libtl-norender.so` 里拦截 `WXWayland::setDesktopProperties`，`xcbConnection()` 为 NULL 就直接返回，其余原样转发（隔离测试覆盖了“NULL 跳过 / 非 NULL 原样转发且参数一致 / 开关放行”）。**treeland 重启后才生效**（`sudo systemctl restart treeland`，会回到锁屏）。treeland 或 waylib 升级后，先确认符号名还对得上：`nm -D /usr/lib/*/libwaylibserver.so.0 | grep -E 'setDesktopProperties|xcbConnection'`，对不上就不会被拦截，也不会出错。关闭：treeland 的 drop-in 里加 `Environment=TL_XCBGUARD_DISABLE=1`。
+- 兜底（第 3 环，不管 treeland 因为什么重启）：`hisi-shell-watchdog.service`（**用户级**单元，`systemctl --global enable`）每 5 秒采样 `dde-shell@*`、`dde-shell-plugin@*`、`dde-tray-loader@*` 的主线程：
+  - `wchan` 含 futex 且 utime+stime 不涨，累计 45 秒 → 判卡死（健康的 Qt 主线程空闲时停在 poll）；
+  - 主线程 CPU ≥ 95%，累计 120 秒 → 判空转。
+  
+  判定后先把各线程状态、futex 地址和 gdb 全线程栈写进 `~/.local/state/hisi-shell-watchdog.log`，再 `systemctl --user restart dde-shell@DDE.service`（托盘加载进程随之重建）。10 分钟内最多重启 3 次，超限只记一行并冷却，不再抓栈。**再次出现时先看这个日志里 libmali 的栈**，那是定位死锁根因的线索。
+  - 手动查看当前状态：`hisi-shell-watchdog --once`；调阈值用环境变量 `STUCK_SECS`、`SPIN_SECS`、`SPIN_PCT`、`MIN_AGE`。
+  - 当场恢复（没装看门狗时）：`systemctl --user restart dde-shell@DDE.service`。
+
+## deepin-anything-index 崩溃循环
+
+`deepin-anything-index`（文件管理器的全文索引，用户级服务，只靠 D-Bus 按需拉起）曾在 11-28 13:29–13:35 每 10 秒崩一次，一共 413 个 core（每个约 0.7MB，在 `/var/lib/systemd/coredump`），之后稳定。栈在 `QGuiApplication` 初始化里（`QXcbIntegration::initialize`）：会话刚起、Wayland / XWayland 还没就绪时被拉起，退到 xcb 后段错误，每 10 秒由 `Restart=on-failure` 重试，直到显示环境可用才停。这台机器上 `QT_QPA_PLATFORM=wayland;xcb`，会话启动早期容易撞上。不需要全文搜索的话直接屏蔽，文件管理器其余功能不受影响（只是全文搜索不可用）：
+
+```sh
+systemctl --user mask --now deepin-anything-index.service      # 恢复：systemctl --user unmask deepin-anything-index.service
+```
+
 ## 指纹 / 人脸
 
 指纹是汇顶 HC460，走 SPI + TEE，不经过 fprintd/libfprint。需要从 UOS 复制 `/vendor`、`/usr/lib` 下的厂商库（`libfingerprint.so`、`libhwFingerprint.so`、`libteec.so*` 等）以及 `hwfp_init.sh`、`hwfp_init.service`、`teecd.service`，补一个 `/usr/bin/fingerprint_daemon` 符号链接（指向 `/vendor/bin/hw/vendor.huawei.hardware.biometrics.fingerprint@2.1-service`），再 enable `hwfp_init.service`（一键装机脚本会照 UOS 的启用状态做）。人脸用 deepin 自带的 `deepin-face`（按需由 D-Bus 拉起，用普通摄像头）。
